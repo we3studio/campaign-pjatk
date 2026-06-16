@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Halftone Pattern Generator</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #111; color: #fff; font-family: 'Inter', sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #ui {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    background: rgba(20,20,20,0.92);
+    border: 1px solid #333;
+    border-radius: 10px;
+    padding: 16px;
+    width: 220px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #ui h2 { font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #aaa; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl label { font-size: 11px; color: #888; display: flex; justify-content: space-between; }
+  .ctrl label span { color: #ccc; }
+  input[type=range] {
+    width: 100%;
+    accent-color: #fff;
+    height: 3px;
+    cursor: pointer;
+  }
+  select, button {
+    width: 100%;
+    background: #1e1e1e;
+    border: 1px solid #333;
+    color: #ccc;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  button:hover { background: #2a2a2a; color: #fff; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.recording { background: #3a1515; border-color: #c44; color: #f88; }
+  .row { display: flex; gap: 8px; }
+  .row button { flex: 1; }
+  #record-status { font-size: 10px; color: #888; text-align: center; min-height: 14px; }
+  #record-status.active { color: #f88; }
+  #toggle-ui {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 20;
+    background: rgba(20,20,20,0.9);
+    border: 1px solid #333;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 11px;
+    color: #aaa;
+    cursor: pointer;
+    display: none;
+  }
+</style>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <h2>Halftone Generator</h2>
+
+  <div class="ctrl">
+    <label>Dot Size <span id="v-dot">4</span></label>
+    <input type="range" id="dot-size" min="1" max="12" step="0.5" value="4">
+  </div>
+  <div class="ctrl">
+    <label>Grid Spacing <span id="v-grid">8</span></label>
+    <input type="range" id="grid-size" min="3" max="24" step="1" value="8">
+  </div>
+  <div class="ctrl">
+    <label>Wave Speed <span id="v-speed">1.0</span></label>
+    <input type="range" id="speed" min="0" max="5" step="0.1" value="1.0">
+  </div>
+  <div class="ctrl">
+    <label>Wave Scale <span id="v-wave">1.0</span></label>
+    <input type="range" id="wave-scale" min="0.1" max="4" step="0.1" value="1.0">
+  </div>
+  <div class="ctrl">
+    <label>Noise Freq <span id="v-freq">1.0</span></label>
+    <input type="range" id="freq" min="0.1" max="5" step="0.1" value="1.0">
+  </div>
+  <div class="ctrl">
+    <label>Angle <span id="v-angle">45</span>°</label>
+    <input type="range" id="angle" min="0" max="90" step="1" value="45">
+  </div>
+  <div class="ctrl">
+    <label>Pattern</label>
+    <select id="pattern">
+      <option value="diagonal">Diagonal Wave</option>
+      <option value="radial">Radial Burst</option>
+      <option value="ripple">Ripple</option>
+      <option value="noise">Noise Field</option>
+      <option value="scan">Scan Lines</option>
+    </select>
+  </div>
+  <div class="ctrl">
+    <label>Shape</label>
+    <select id="shape">
+      <option value="square">Square</option>
+      <option value="circle">Circle</option>
+      <option value="cross">Cross</option>
+    </select>
+  </div>
+  <div class="row">
+    <button id="invert-btn">Invert</button>
+    <button id="color-btn">Color</button>
+  </div>
+  <div class="ctrl">
+    <label>Export Scale <span id="v-export-res"></span></label>
+    <select id="export-scale">
+      <option value="1">1× (screen)</option>
+      <option value="2">2×</option>
+      <option value="3">3×</option>
+      <option value="4">4×</option>
+    </select>
+  </div>
+  <div class="ctrl">
+    <label>Video Length <span id="v-duration">5</span>s</label>
+    <input type="range" id="video-duration" min="2" max="30" step="1" value="5">
+  </div>
+  <div class="row">
+    <button id="export-btn">⬇ JPG</button>
+    <button id="export-video-btn">⬇ Video</button>
+  </div>
+  <div id="record-status"></div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let W, H;
+let exportScale = 1;
+
+function updateExportResLabel() {
+  const el = document.getElementById('v-export-res');
+  if (!el || !W || !H) return;
+  el.textContent = `${W * exportScale}×${H * exportScale}`;
+}
+
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  updateExportResLabel();
+}
+resize();
+window.addEventListener('resize', resize);
+
+// Controls
+let dotSize = 4, gridSize = 8, speed = 1.0, waveScale = 1.0, freq = 1.0, angle = 45;
+let pattern = 'diagonal', shape = 'square';
+let inverted = false, colorMode = false;
+let colorHue = 0;
+
+document.getElementById('export-scale').addEventListener('change', e => {
+  exportScale = parseInt(e.target.value, 10);
+  updateExportResLabel();
+});
+updateExportResLabel();
+
+function bind(id, key, valId, mult=1) {
+  const el = document.getElementById(id);
+  const vEl = document.getElementById(valId);
+  el.addEventListener('input', () => {
+    window[key] = parseFloat(el.value) * mult;
+    vEl.textContent = el.value;
+  });
+}
+
+document.getElementById('dot-size').addEventListener('input', e => { dotSize = parseFloat(e.target.value); document.getElementById('v-dot').textContent = e.target.value; });
+document.getElementById('grid-size').addEventListener('input', e => { gridSize = parseFloat(e.target.value); document.getElementById('v-grid').textContent = e.target.value; });
+document.getElementById('speed').addEventListener('input', e => { speed = parseFloat(e.target.value); document.getElementById('v-speed').textContent = e.target.value; });
+document.getElementById('wave-scale').addEventListener('input', e => { waveScale = parseFloat(e.target.value); document.getElementById('v-wave').textContent = e.target.value; });
+document.getElementById('freq').addEventListener('input', e => { freq = parseFloat(e.target.value); document.getElementById('v-freq').textContent = e.target.value; });
+document.getElementById('angle').addEventListener('input', e => { angle = parseFloat(e.target.value); document.getElementById('v-angle').textContent = e.target.value; });
+document.getElementById('pattern').addEventListener('change', e => { pattern = e.target.value; });
+document.getElementById('shape').addEventListener('change', e => { shape = e.target.value; });
+document.getElementById('invert-btn').addEventListener('click', () => { inverted = !inverted; });
+document.getElementById('color-btn').addEventListener('click', () => { colorMode = !colorMode; });
+document.getElementById('export-btn').addEventListener('click', () => {
+  const scale = exportScale;
+  const exportCanvas = document.createElement('canvas');
+  exportCanvas.width = W * scale;
+  exportCanvas.height = H * scale;
+  renderFrame(exportCanvas.getContext('2d'), exportCanvas.width, exportCanvas.height, t, colorHue);
+  const link = document.createElement('a');
+  link.download = `halftone_${exportCanvas.width}x${exportCanvas.height}_${Date.now()}.jpg`;
+  link.href = exportCanvas.toDataURL('image/jpeg', 0.95);
+  link.click();
+});
+
+// Video export
+let videoDuration = 5;
+let mediaRecorder = null;
+let recordedChunks = [];
+let recordTimer = null;
+let recordCountdown = null;
+
+const exportVideoBtn = document.getElementById('export-video-btn');
+const exportBtn = document.getElementById('export-btn');
+const recordStatus = document.getElementById('record-status');
+
+document.getElementById('video-duration').addEventListener('input', e => {
+  videoDuration = parseInt(e.target.value, 10);
+  document.getElementById('v-duration').textContent = e.target.value;
+});
+
+function getVideoMimeType() {
+  const types = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm'
+  ];
+  return types.find(type => MediaRecorder.isTypeSupported(type)) || '';
+}
+
+function setRecordingUI(active, message = '') {
+  exportVideoBtn.disabled = active;
+  exportBtn.disabled = active;
+  exportVideoBtn.classList.toggle('recording', active);
+  exportVideoBtn.textContent = active ? '● Recording…' : '⬇ Video';
+  recordStatus.textContent = message;
+  recordStatus.classList.toggle('active', active);
+}
+
+function stopRecording() {
+  if (recordTimer) {
+    clearTimeout(recordTimer);
+    recordTimer = null;
+  }
+  if (recordCountdown) {
+    clearInterval(recordCountdown);
+    recordCountdown = null;
+  }
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+  }
+}
+
+function startRecording() {
+  if (mediaRecorder && mediaRecorder.state === 'recording') return;
+
+  const mimeType = getVideoMimeType();
+  if (!mimeType) {
+    recordStatus.textContent = 'Video export not supported in this browser.';
+    return;
+  }
+
+  recordedChunks = [];
+  const stream = canvas.captureStream(30);
+  mediaRecorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 });
+
+  mediaRecorder.ondataavailable = e => {
+    if (e.data.size > 0) recordedChunks.push(e.data);
+  };
+
+  mediaRecorder.onstop = () => {
+    stream.getTracks().forEach(track => track.stop());
+    const blob = new Blob(recordedChunks, { type: mimeType.split(';')[0] });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.download = `halftone_${Date.now()}.webm`;
+    link.href = url;
+    link.click();
+    URL.revokeObjectURL(url);
+    setRecordingUI(false, 'Video saved.');
+    setTimeout(() => { recordStatus.textContent = ''; }, 2500);
+    mediaRecorder = null;
+  };
+
+  mediaRecorder.onerror = () => {
+    setRecordingUI(false, 'Recording failed.');
+    mediaRecorder = null;
+  };
+
+  mediaRecorder.start(100);
+  setRecordingUI(true, `Recording ${videoDuration}s…`);
+
+  let remaining = videoDuration;
+  recordCountdown = setInterval(() => {
+    remaining -= 1;
+    if (remaining > 0) {
+      recordStatus.textContent = `Recording… ${remaining}s left`;
+    }
+  }, 1000);
+
+  recordTimer = setTimeout(stopRecording, videoDuration * 1000);
+}
+
+exportVideoBtn.addEventListener('click', startRecording);
+
+// Simple noise
+function hash(x, y) {
+  let h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return h - Math.floor(h);
+}
+function noise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const a = hash(xi, yi), b = hash(xi+1, yi);
+  const c = hash(xi, yi+1), d = hash(xi+1, yi+1);
+  return a + (b-a)*u + (c-a)*v + (d-a+a-b-c+d)*u*v; // wrong but interesting
+}
+function smoothNoise(x, y) {
+  return (noise(x,y) + noise(x*2,y*2)*0.5 + noise(x*4,y*4)*0.25) / 1.75;
+}
+
+function drawDotTo(targetCtx, x, y, size, color, dotShape) {
+  if (size <= 0.3) return;
+  targetCtx.fillStyle = color;
+  if (dotShape === 'square') {
+    targetCtx.fillRect(x - size/2, y - size/2, size, size);
+  } else if (dotShape === 'circle') {
+    targetCtx.beginPath();
+    targetCtx.arc(x, y, size/2, 0, Math.PI*2);
+    targetCtx.fill();
+  } else if (dotShape === 'cross') {
+    const t = Math.max(1, size * 0.25);
+    targetCtx.fillRect(x - size/2, y - t/2, size, t);
+    targetCtx.fillRect(x - t/2, y - size/2, t, size);
+  }
+}
+
+const RAD = Math.PI / 180;
+let t = 0;
+
+function getIntensity(gx, gy, width, height, timeVal) {
+  const cx = width/2, cy = height/2;
+  const nx = gx / width, ny = gy / height;
+  const rad = angle * RAD;
+
+  if (pattern === 'diagonal') {
+    const proj = Math.cos(rad) * gx + Math.sin(rad) * gy;
+    const norm = proj / (width * Math.cos(rad) + height * Math.sin(rad));
+    return (Math.sin(norm * Math.PI * 6 * freq - timeVal * speed * 2) + 1) / 2;
+  } else if (pattern === 'radial') {
+    const dx = gx - cx, dy = gy - cy;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    const maxD = Math.sqrt(cx*cx + cy*cy);
+    return (Math.sin(dist / maxD * Math.PI * 8 * freq - timeVal * speed * 2) + 1) / 2;
+  } else if (pattern === 'ripple') {
+    const dx = gx - cx, dy = gy - cy;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    const maxD = Math.sqrt(cx*cx + cy*cy);
+    const atan = Math.atan2(dy, dx);
+    return (Math.sin(dist / maxD * Math.PI * 8 * freq - timeVal * speed * 2 + Math.sin(atan * 3 + timeVal)) + 1) / 2;
+  } else if (pattern === 'noise') {
+    const s = smoothNoise(nx * freq * 4 + timeVal * speed * 0.3, ny * freq * 4 + timeVal * speed * 0.2);
+    return s;
+  } else if (pattern === 'scan') {
+    const proj = Math.cos(rad) * gx + Math.sin(rad) * gy;
+    const norm = proj / (width + height);
+    const wave = (Math.sin(norm * Math.PI * 12 * freq - timeVal * speed * 3) + 1) / 2;
+    const sharp = Math.pow(wave, 2.0);
+    return sharp;
+  }
+  return 0.5;
+}
+
+function renderFrame(targetCtx, width, height, timeVal, hue) {
+  const pixelScale = width / W;
+  const bg = inverted ? '#fff' : '#111';
+  targetCtx.fillStyle = bg;
+  targetCtx.fillRect(0, 0, width, height);
+
+  const g = gridSize * pixelScale;
+  const scaledDotSize = dotSize * pixelScale;
+  const cols = Math.ceil(width / g) + 2;
+  const rows = Math.ceil(height / g) + 2;
+
+  for (let row = -1; row < rows; row++) {
+    for (let col = -1; col < cols; col++) {
+      const gx = col * g + g/2;
+      const gy = row * g + g/2;
+
+      const intensity = getIntensity(gx, gy, width, height, timeVal);
+      const scaledIntensity = Math.pow(intensity, 1 / Math.max(0.1, waveScale));
+      const ds = scaledIntensity * scaledDotSize * 2.2;
+
+      let color;
+      if (colorMode) {
+        const h = (hue + intensity * 180) % 360;
+        const lightness = inverted ? 20 + intensity * 30 : 50 + intensity * 30;
+        color = `hsl(${h}, 80%, ${lightness}%)`;
+      } else {
+        const bright = inverted
+          ? Math.floor((1 - intensity) * 30)
+          : Math.floor(intensity * 255);
+        color = `rgb(${bright},${bright},${bright})`;
+      }
+
+      drawDotTo(targetCtx, gx, gy, ds, color, shape);
+    }
+  }
+}
+
+function animate() {
+  t += 0.016;
+  if (colorMode) colorHue = (colorHue + 0.2) % 360;
+  renderFrame(ctx, W, H, t, colorHue);
+  requestAnimationFrame(animate);
+}
+
+animate();
+</script>
+</body>
+</html>
